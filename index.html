@@ -116,6 +116,9 @@ html[data-theme="dark"] .hero-card{background:linear-gradient(160deg,#10493a,#07
 .player .meta span{display:block;font-size:11.5px;color:var(--muted)}
 .player .pbtn{width:46px;height:46px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center}
 .player .pbtn svg{width:22px;height:22px}
+.player .meta .stat{display:block;font-size:11px;color:var(--gold);line-height:1.3}
+.spin{display:inline-block;width:15px;height:15px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
 .eq{display:inline-flex;gap:2px;align-items:flex-end;height:14px;margin-left:4px}
 .eq i{width:3px;background:var(--accent);border-radius:2px;animation:eq .9s ease-in-out infinite}
 .eq i:nth-child(2){animation-delay:.15s}.eq i:nth-child(3){animation-delay:.3s}
@@ -148,7 +151,7 @@ html[data-theme="dark"] .toast{background:#e9f1ec;color:#0a1512}
   <button class="icon-btn" id="pPrev" aria-label="الآية السابقة"></button>
   <button class="pbtn" id="pToggle" aria-label="تشغيل أو إيقاف"></button>
   <button class="icon-btn" id="pNext" aria-label="الآية التالية"></button>
-  <div class="meta"><b id="pTitle">—</b><span id="pSub"></span></div>
+  <div class="meta"><b id="pTitle">—</b><span id="pSub"></span><span id="pStat" class="stat"></span></div>
 </div>
 <div class="sheet" id="sheet">
   <div class="row">
@@ -176,12 +179,19 @@ function norm(s){
     .replace(/[أإآٱ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").replace(/\s+/g," ").trim();
 }
 var RECITERS = {
-  dosari:{ name:"ياسر الدوسري", dir:"Yasser_Ad-Dussary_128kbps" },
-  husary:{ name:"محمود خليل الحصري", dir:"Husary_128kbps" }
+  dosari:{ name:"ياسر الدوسري", dir:"Yasser_Ad-Dussary_128kbps", cdn:"" },
+  husary:{ name:"محمود خليل الحصري", dir:"Husary_128kbps", cdn:"ar.husary" }
 };
-var AUDIO_BASE = "https://everyayah.com/data/";
 var AUDIO_CACHE = "quran-audio-v1";
-function audioUrl(s,a){ return AUDIO_BASE + RECITERS[state.reciter].dir + "/" + pad3(s) + pad3(a) + ".mp3"; }
+var GLOBAL_START = (function(){ var arr=[0], t=0; for(var i=0;i<SURAHS.length;i++){ t += SURAHS[i].count; arr.push(t); } return arr; })();
+function globalAyah(s,a){ return GLOBAL_START[s-1] + a; }
+function audioUrl(s,a){ return "https://everyayah.com/data/" + RECITERS[state.reciter].dir + "/" + pad3(s) + pad3(a) + ".mp3"; }
+function mirrorUrl(s,a){ return "https://mirrors.quranicaudio.com/everyayah/" + RECITERS[state.reciter].dir + "/" + pad3(s) + pad3(a) + ".mp3"; }
+function sourceList(s,a){
+  var r = RECITERS[state.reciter], out = [ audioUrl(s,a), mirrorUrl(s,a) ];
+  if(r.cdn) out.push("https://cdn.islamic.network/quran/audio/128/" + r.cdn + "/" + globalAyah(s,a) + ".mp3");
+  return out;
+}
 
 var store = {
   get:function(k,d){ try{ var v=localStorage.getItem(k); return v===null?d:JSON.parse(v); }catch(e){ return d; } },
@@ -360,58 +370,109 @@ function highlight(a, scroll){
 /* ---------- player ---------- */
 var audio = document.getElementById("audio");
 var playerEl = document.getElementById("player");
-var pTitle = document.getElementById("pTitle"), pSub = document.getElementById("pSub");
+var pTitle = document.getElementById("pTitle"), pSub = document.getElementById("pSub"), pStat = document.getElementById("pStat");
 var pToggle = document.getElementById("pToggle");
+var tryToken = 0;
+
+function setLoading(on, n){
+  state.loading = !!on;
+  var pb = document.querySelector('[data-act="play-surah"]');
+  if(pb){
+    pb.innerHTML = on
+      ? '<span class="spin"></span><span id="playLbl">بيحمّل…</span>'
+      : ((state.playing?icon("pause"):icon("play"))+'<span id="playLbl">'+(state.playing?"إيقاف":"تشغيل السورة")+'</span>');
+  }
+  pToggle.innerHTML = on ? '<span class="spin"></span>' : (state.playing ? icon("pause") : icon("play"));
+  if(pStat) pStat.textContent = on ? ("بيجرّب مصدر " + (n||1) + " من " + (state.srcCount||1) + "…") : "";
+}
 
 function updatePlayer(){
   var on = !!audio.getAttribute("src");
   playerEl.classList.toggle("on", on);
-  pToggle.innerHTML = state.playing ? icon("pause") : icon("play");
+  if(!state.loading) pToggle.innerHTML = state.playing ? icon("pause") : icon("play");
   var s = SURAHS[state.cur.s-1];
   if(s){ pTitle.textContent = "سورة "+s.name; pSub.textContent = "الآية "+ar(state.cur.a)+" · "+RECITERS[state.reciter].name; }
-  var lbl = document.getElementById("playLbl");
-  if(lbl) lbl.textContent = state.playing ? "إيقاف" : "تشغيل السورة";
-  var pb = document.querySelector('[data-act="play-surah"]');
-  if(pb) pb.innerHTML = (state.playing?icon("pause"):icon("play"))+'<span id="playLbl">'+(state.playing?"إيقاف":"تشغيل السورة")+'</span>';
+  if(!state.loading){
+    var pb = document.querySelector('[data-act="play-surah"]');
+    if(pb) pb.innerHTML = (state.playing?icon("pause"):icon("play"))+'<span id="playLbl">'+(state.playing?"إيقاف":"تشغيل السورة")+'</span>';
+  }
 }
+
+function mediaSessionUpdate(s,a){
+  if(!("mediaSession" in navigator) || !navigator.mediaSession) return;
+  try{
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title:"سورة "+SURAHS[s-1].name+" — الآية "+ar(a),
+      artist:RECITERS[state.reciter].name, album:"القرآن الكريم"
+    });
+    navigator.mediaSession.setActionHandler("play", function(){ startAudio(state.cur.s, state.cur.a); });
+    navigator.mediaSession.setActionHandler("pause", function(){ stopPlay(); });
+    navigator.mediaSession.setActionHandler("nexttrack", function(){ playAyah(state.cur.s, state.cur.a+1); });
+    navigator.mediaSession.setActionHandler("previoustrack", function(){ playAyah(state.cur.s, state.cur.a-1); });
+  }catch(e){}
+}
+
 function playAyah(s,a){
   if(a<1 || a>SURAHS[s-1].count){ stopPlay(); return; }
   state.cur = { s:s, a:a };
   state.playing = true;
-  audio.src = audioUrl(s,a);
-  var p = audio.play();
-  if(p && p.catch) p.catch(function(){ toast("تعذّر التشغيل. حمّل صوت السورة أولًا للعمل بدون إنترنت."); state.playing=false; updatePlayer(); });
   saveLast(s,a);
   highlight(a, true);
   updatePlayer();
-  if("mediaSession" in navigator && navigator.mediaSession){
-    try{
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title:"سورة "+SURAHS[s-1].name+" — الآية "+ar(a),
-        artist:RECITERS[state.reciter].name, album:"القرآن الكريم"
-      });
-      navigator.mediaSession.setActionHandler("play", function(){ audio.play(); });
-      navigator.mediaSession.setActionHandler("pause", function(){ audio.pause(); });
-      navigator.mediaSession.setActionHandler("nexttrack", function(){ playAyah(state.cur.s, state.cur.a+1); });
-      navigator.mediaSession.setActionHandler("previoustrack", function(){ playAyah(state.cur.s, state.cur.a-1); });
-    }catch(e){}
+  mediaSessionUpdate(s,a);
+  startAudio(s,a);
+}
+
+/* يجرب المصادر بالترتيب: everyayah ثم المرآة ثم cdn.islamic.network */
+function startAudio(s,a){
+  var urls = sourceList(s,a);
+  state.srcCount = urls.length;
+  var token = ++tryToken, i = 0, watchdog = null;
+  function next(){
+    if(token !== tryToken) return;
+    if(i >= urls.length){ allFailed(); return; }
+    var url = urls[i]; i++;
+    setLoading(true, i);
+    var settled = false;
+    function clear(){ if(watchdog){ clearTimeout(watchdog); watchdog = null; } }
+    function ok(){ if(settled || token !== tryToken) return; settled = true; clear(); setLoading(false); state.playing = true; updatePlayer(); }
+    function bad(){ if(settled) return; settled = true; clear(); next(); }
+    audio.onplaying = ok;
+    audio.onerror = bad;
+    watchdog = setTimeout(function(){ if(!settled) bad(); }, 9000);
+    audio.src = url;
+    try{ audio.load(); }catch(e){}
+    var pr = audio.play();
+    if(pr && pr.catch) pr.catch(function(){});
   }
+  next();
 }
+
+function allFailed(){
+  state.playing = false;
+  setLoading(false);
+  updatePlayer();
+  if(!navigator.onLine) toast("مفيش نت دلوقتي. حمّل صوت السورة على واي فاي عشان يشتغل بدون إنترنت.", 5000);
+  else toast("مش قادر أحمّل الصوت دلوقتي — المصادر مش بترد. جرّب تاني بعد شوية.", 5000);
+}
+
 function stopPlay(){
-  audio.pause(); state.playing=false; updatePlayer();
+  tryToken++;
+  state.loading = false;
+  try{ audio.pause(); }catch(e){}
+  state.playing = false;
+  setLoading(false);
+  updatePlayer();
 }
+
 audio.addEventListener("ended", function(){
   var s=state.cur.s, a=state.cur.a;
   if(a < SURAHS[s-1].count){ playAyah(s, a+1); }
   else { state.playing=false; updatePlayer(); toast("تمت السورة"); }
 });
-audio.addEventListener("error", function(){
-  if(!audio.src) return;
-  if(!navigator.onLine){ toast("لا يوجد اتصال وهذه السورة غير محمّلة"); }
-  state.playing=false; updatePlayer();
+audio.addEventListener("pause", function(){
+  if(!state.loading && !audio.ended){ state.playing=false; updatePlayer(); }
 });
-audio.addEventListener("play", function(){ state.playing=true; updatePlayer(); });
-audio.addEventListener("pause", function(){ if(!audio.ended){ state.playing=false; updatePlayer(); } });
 
 /* ---------- last position ---------- */
 var saveT;
@@ -454,6 +515,16 @@ async function refreshDownloads(){
     state.dl = set;
   }catch(e){}
 }
+async function fetchAyah(s,a){
+  var urls = [ audioUrl(s,a), mirrorUrl(s,a) ];
+  for(var i=0;i<urls.length;i++){
+    try{
+      var r = await fetch(urls[i], {mode:"cors", cache:"no-store"});
+      if(r && r.ok) return r;
+    }catch(e){}
+  }
+  return null;
+}
 var downloading = false;
 async function downloadSurah(sn){
   if(downloading){ toast("انتظر… هناك تحميل جارٍ"); return; }
@@ -480,8 +551,8 @@ async function downloadSurah(sn){
       try{
         var hit = await cache.match(u);
         if(!hit){
-          var r = await fetch(u, {mode:"cors"});
-          if(!r || !r.ok) throw new Error("bad");
+          var r = await fetchAyah(sn,a);
+          if(!r) throw new Error("bad");
           await cache.put(u, r);
         }
       }catch(e){ fail++; }

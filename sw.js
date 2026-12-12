@@ -1,5 +1,5 @@
 /* خدمة العمل بدون إنترنت — تطبيق القرآن الكريم */
-const VERSION = "quran-shell-v1";
+const VERSION = "quran-shell-v2";
 const AUDIO = "quran-audio-v1";
 const SHELL = [
   "./",
@@ -9,6 +9,8 @@ const SHELL = [
   "icon-192.png",
   "icon-512.png"
 ];
+
+const AUDIO_HOSTS = ["everyayah.com", "quranicaudio.com", "islamic.network"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
@@ -26,20 +28,29 @@ self.addEventListener("activate", (e) => {
   })());
 });
 
+function isAudioHost(host) {
+  return AUDIO_HOSTS.some((h) => host === h || host.endsWith("." + h));
+}
+
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
 
-  // صوت التلاوة: من الكاش أولًا (المحمّل يعمل بدون إنترنت)، ثم الشبكة
-  if (url.hostname.endsWith("everyayah.com")) {
+  // صوت التلاوة: الشبكة أولًا (عشان أي رد بايظ أو قديم في الكاش ما يمنعش التشغيل)،
+  // والكاش بديل لما مفيش نت.
+  if (isAudioHost(url.hostname)) {
     e.respondWith((async () => {
       const cache = await caches.open(AUDIO);
-      const hit = await cache.match(req.url, { ignoreSearch: true });
-      if (hit) return hit;
       try {
-        return await fetch(req);
+        const res = await fetch(req);
+        if (res && (res.ok || res.status === 206)) return res;
+        const hit = await cache.match(req.url, { ignoreSearch: true });
+        if (hit) return hit;
+        return res;
       } catch (err) {
+        const hit = await cache.match(req.url, { ignoreSearch: true });
+        if (hit) return hit;
         return new Response("", { status: 503, statusText: "offline" });
       }
     })());
